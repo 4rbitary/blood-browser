@@ -46,8 +46,8 @@ jobs:
           - system: macos-arm64
             runner: macos-15
     runs-on: ${{ matrix.runner }}
-    # macos-15 full suites measured 110–120 minutes; leave time to package verified artifacts.
-    timeout-minutes: ${{ matrix.system == 'macos-arm64' && 150 || 75 }}
+    # A macos-15 run with tests measured 46 minutes (build 18, unit tests 28); leave room for slower runners.
+    timeout-minutes: ${{ matrix.system == 'macos-arm64' && 90 || 75 }}
     env:
       SYSTEM: ${{ matrix.system }}
     steps:
@@ -127,6 +127,11 @@ jobs:
           node packaging/font-smoke.mjs "$PROGRAM"
       - name: Unit tests
         if: inputs.tests
+        env:
+          # On Apple silicon `blood test` defaults to an in-process dev_arm64 image, which cannot reuse the
+          # toolchain's std proofs and swaps on the 7 GB macos-15 runner: the suite took 99 minutes, 24 with LLVM.
+          # LLVM still runs every test as a native arm64 binary, as on Linux. Empty elsewhere keeps the default.
+          BLOOD_DEV_BACKEND: ${{ runner.os == 'macOS' && 'llvm' || '' }}
         shell: bash
         run: |
           export PATH="$HOME/.blood/bin:$PATH"
