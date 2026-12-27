@@ -9,6 +9,7 @@ All notable changes to Blood Browser are documented in this file.
 - Made reading and iterating `classList` faster by reusing the element's class tokens.
 - Updated the website header and Context.dev links, including a GitHub link and
   a link-preview image.
+- Sped up `querySelectorAll('#id')` when an ID is unique or missing.
 - Moved the install and `npx` commands earlier in the website command-line
   sample.
 - Added Databuddy visit counting to the published site.
