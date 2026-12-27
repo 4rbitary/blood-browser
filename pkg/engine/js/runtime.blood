@@ -444,6 +444,8 @@ pub const F_PROMISE_THEN: u32 = 70
 pub const F_PROMISE_RESOLVE: u32 = 71
 pub const F_STRING_VALUES: u32 = 72
 pub const F_STRING_ITERATOR_NEXT: u32 = 73
+pub const F_MAP_ITERATOR_NEXT: u32 = 74
+pub const F_SET_ITERATOR_NEXT: u32 = 75
 pub const F_REGEXP: u32 = 120
 pub const REGEXP_STATICS: u32 = 121
 /// Free for `web`: prototypes of platform objects.
