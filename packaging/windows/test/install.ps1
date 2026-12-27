@@ -16,6 +16,45 @@ try {
         "$hash  $file"
     }
     $sums | Set-Content -LiteralPath (Join-Path $root 'SHA256SUMS')
+    # -Version downloads that release, and only installs the version it asked for.
+    $downloads = [Collections.Generic.List[string]]::new()
+    function Invoke-WebRequest([switch]$UseBasicParsing, $Uri, $OutFile) {
+        $downloads.Add($Uri)
+        Copy-Item -LiteralPath (Join-Path $root (Split-Path -Leaf $Uri)) -Destination $OutFile
+    }
+    $releases = 'https://github.com/context-dot-dev/blood-browser/releases'
+    $tag = "$(& $Exe version)" -replace '^blood-browser ', 'v'
+    foreach ($case in @(@{ Options = @{}; From = "$releases/latest/download" }, @{ Options = @{ Version = $tag }; From = "$releases/download/$tag" })) {
+        $downloads.Clear()
+        $options = $case.Options
+        & $installer -InstallDir $dest @options
+        $wanted = @('SHA256SUMS', $asset, 'NOTICES.txt' | ForEach-Object { "$($case.From)/$_" })
+        if ("$downloads" -ne "$wanted") { throw "Downloaded $downloads, not $wanted" }
+    }
+    # A syntactically valid but unavailable release is fetched, then rejected without replacing the old installation.
+    $downloads.Clear()
+    $failure = ''
+    try { & $installer -InstallDir $dest -Version 'v0.0.0' } catch { $failure = $_.Exception.Message }
+    if ($failure -notlike '*not v0.0.0*') { throw "-Version v0.0.0 gave '$failure'" }
+    if ($downloads.Count -ne 3) { throw "-Version v0.0.0 downloaded $downloads" }
+    if ((Get-FileHash -LiteralPath $bin).Hash -ne $expected) { throw 'A refused version damaged the old installation' }
+    # Malformed tags fail before any download. Construct the Arabic digits to keep this script Windows PowerShell 5.1-safe when BOM-less.
+    $nonAsciiTag = 'v' + [string][char]0x0661 + '.' + [string][char]0x0660 + '.' + [string][char]0x0660
+    foreach ($case in @(
+        @{ Version = ''; Error = '*release tag*' }
+        @{ Version = 'V1.0.0'; Error = '*release tag*' }
+        @{ Version = "v1.0.0`n"; Error = '*release tag*' }
+        @{ Version = $nonAsciiTag; Error = '*release tag*' }
+        @{ Version = '../v1.0.0'; Error = '*release tag*' }
+    )) {
+        $downloads.Clear()
+        $failure = ''
+        try { & $installer -InstallDir $dest -Version $case.Version } catch { $failure = $_.Exception.Message }
+        if ($failure -notlike $case.Error) { throw "-Version $($case.Version) gave '$failure'" }
+        if ($downloads.Count -ne 0) { throw "Refused -Version $($case.Version) downloaded $downloads" }
+        if ((Get-FileHash -LiteralPath $bin).Hash -ne $expected) { throw 'A refused version damaged the old installation' }
+    }
+    Remove-Item -LiteralPath Function:\Invoke-WebRequest
     & $installer -InstallDir $dest -FromDirectory $root
     # An empty HKEY_CURRENT_USER for this process, so that the real PATH is never touched.
     Add-Type -Namespace BloodTest -Name Registry -MemberDefinition '[DllImport("advapi32.dll")] public static extern int RegOverridePredefKey(IntPtr key, IntPtr replacement);'
