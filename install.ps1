@@ -1,10 +1,11 @@
-# Install or update the native Windows x64 CLI for the current user.
+# Install, update or uninstall the native Windows x64 CLI for the current user.
 [CmdletBinding()]
 param(
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\Blood Browser'),
     [string]$Version,
     [string]$FromDirectory,
-    [switch]$AddToPath
+    [switch]$AddToPath,
+    [switch]$Uninstall
 )
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT' -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
@@ -18,6 +19,39 @@ if ($PSBoundParameters.ContainsKey('Version') -and $Version -cnotmatch '\Av[0-9]
 $release = if ($PSBoundParameters.ContainsKey('Version')) { "download/$Version" } else { 'latest/download' }
 $base = "https://github.com/context-dot-dev/blood-browser/releases/$release"
 $stage = Join-Path $InstallDir ([guid]::NewGuid().ToString('N'))
+if ($Uninstall) {
+    $removedBrowser = $false
+    if ($FromDirectory -or $AddToPath) { throw '-Uninstall can only be combined with -InstallDir.' }
+    if ([IO.File]::Exists($target)) {
+        Remove-Item -Force -LiteralPath $target
+        $removedBrowser = $true
+        $notices = Join-Path $InstallDir 'NOTICES.txt'
+        if ([IO.File]::Exists($notices)) { Remove-Item -Force -LiteralPath $notices }
+        if ([IO.Directory]::Exists($InstallDir) -and -not (Get-ChildItem -Force -LiteralPath $InstallDir)) { Remove-Item -LiteralPath $InstallDir }
+        Write-Output "Removed $target"
+    } else {
+        Write-Output "Blood Browser is not installed in $InstallDir"
+    }
+    # Other programs in the folder may need its PATH entry. Do not remove a
+    # stale user PATH entry unless this invocation removed our executable.
+    if ([IO.Directory]::Exists($InstallDir) -or -not $removedBrowser) { return }
+    $isOurs = { [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') -eq $InstallDir.TrimEnd('\') }
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+    try {
+        # Unexpanded, so that entries like %USERPROFILE%\bin are saved as they were.
+        $entries = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames') -split ';'
+        if ($entries | Where-Object $isOurs) {
+            $kept = @($entries | Where-Object { -not (& $isOurs) }) -join ';'
+            $key.SetValue('Path', $kept, $key.GetValueKind('Path'))
+            # Clearing a variable that doesn't exist only tells running programs that PATH changed.
+            [Environment]::SetEnvironmentVariable("BLOOD_BROWSER_$([guid]::NewGuid().ToString('N'))", $null, 'User')
+        }
+    } finally {
+        $key.Dispose()
+    }
+    $env:Path = @($env:Path -split ';' | Where-Object { -not (& $isOurs) }) -join ';'
+    return
+}
 [IO.Directory]::CreateDirectory($stage) | Out-Null
 try {
     foreach ($file in @('SHA256SUMS', $asset, 'NOTICES.txt')) {
