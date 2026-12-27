@@ -45,11 +45,22 @@ try {
     Remove-Item -Recurse -Force -LiteralPath $stage
 }
 if ($AddToPath) {
-    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-    if (($userPath -split ';') -notcontains $InstallDir) {
-        $entries = @($userPath, $InstallDir) | Where-Object { $_ }
-        [Environment]::SetEnvironmentVariable('Path', ($entries -join ';'), 'User')
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+    try {
+        # [Environment] would expand entries like %USERPROFILE%\bin and save them that way.
+        $userPath = $key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
+        $isInstallDir = { $_.TrimEnd('\') -eq $InstallDir.TrimEnd('\') }
+        $expanded = [Environment]::ExpandEnvironmentVariables([string]$userPath)
+        if (-not ($expanded -split ';' | Where-Object $isInstallDir)) {
+            $kind = if ($null -ne $userPath) { $key.GetValueKind('Path') } else { 'ExpandString' }
+            $entries = @($userPath, $InstallDir) | Where-Object { $_ }
+            $key.SetValue('Path', ($entries -join ';'), $kind)
+            # Clearing a variable that doesn't exist only tells running programs that PATH changed.
+            [Environment]::SetEnvironmentVariable("BLOOD_BROWSER_$([guid]::NewGuid().ToString('N'))", $null, 'User')
+        }
+    } finally {
+        $key.Dispose()
     }
-    if (($env:Path -split ';') -notcontains $InstallDir) { $env:Path += ";$InstallDir" }
+    if (-not ($env:Path -split ';' | Where-Object $isInstallDir)) { $env:Path += ";$InstallDir" }
 }
 Write-Output "Installed $version at $target"
