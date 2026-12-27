@@ -129,9 +129,34 @@ priv fn input_key(mut rt: js.Runtime, n: base.NodeId, text: str) -> bool {
     true
 }
 
+/// The newest modal dialog makes every other document subtree inert for focus.
+priv fn active_modal(d: dom.Document) -> base.NodeId {
+    let modal = base.NO_NODE
+    let rank: u64 = 0
+    for n in d.top_layer.keys_view() {
+        let at = base.NodeId { ix: n }
+        if d.nodes[n].flags & dom.F_MODAL == 0 || !connected(d, at) { continue }
+        let here = d.top_layer.lookup(n) ?? 0
+        if modal.is_none() || here >= rank { modal = at; rank = here }
+    }
+    modal
+}
+
+/// Whether a candidate is in the modal dialog currently owning keyboard focus.
+priv fn modal_focusable(h: Host, modal: base.NodeId, n: base.NodeId) -> bool {
+    let at = n
+    while at.is_some() {
+        if has_html(h.doc, at, "inert") { return false }
+        if at == modal { return true }
+        at = shown_parent(h, at)
+    }
+    modal.is_none()
+}
+
 /// What Tab stops at in this document, in order. Shadow trees are where their hosts are.
 priv fn tab_stops(mut h: Host, from: base.NodeId, reverse: bool) -> Vec<base.NodeId> {
     h.ensure_layout()
+    let modal = active_modal(h.doc)
     let list: Vec<(i32, base.NodeId)> = []
     let todo: Vec<base.NodeId> = [h.doc.root]
     let start: Option<u64> = .None
@@ -140,7 +165,7 @@ priv fn tab_stops(mut h: Host, from: base.NodeId, reverse: bool) -> Vec<base.Nod
         if at == from { start = .Some(list.len()) }
         if h.doc.at(at).kind is .Element && can_focus(h.doc, at) && input_bounds(mut h, at).is_some() {
             let rank = HTMLOrSVGOrMathMLElement_tab_index(h.doc, at)
-            if rank >= 0 && !quiet_radio(h.doc, at) { list.push((if rank == 0 { 2147483647 } else { rank }, at)) }
+            if rank >= 0 && modal_focusable(h, modal, at) && !quiet_radio(mut h, modal, at) { list.push((if rank == 0 { 2147483647 } else { rank }, at)) }
         }
         // An explicitly negative host excludes its whole focus scope from
         // outside traversal. A script may already have focused a child.
@@ -179,9 +204,12 @@ priv fn tab_stops(mut h: Host, from: base.NodeId, reverse: bool) -> Vec<base.Nod
 }
 
 /// A radio button whose group has another one checked: Tab goes to that one only.
-priv fn quiet_radio(d: dom.Document, n: base.NodeId) -> bool {
-    if !d.is_element(n, base.atom.INPUT) || input_type(d, n) != "radio" || HTMLInputElement_checked(d, n) { return false }
-    for other in radio_group(d, n) { if other != n && HTMLInputElement_checked(d, other) { return true } }
+priv fn quiet_radio(mut h: Host, modal: base.NodeId, n: base.NodeId) -> bool {
+    if !h.doc.is_element(n, base.atom.INPUT) || input_type(h.doc, n) != "radio" || HTMLInputElement_checked(h.doc, n) { return false }
+    for other in radio_group(h.doc, n) {
+        if other != n && HTMLInputElement_checked(h.doc, other) && modal_focusable(h, modal, other) &&
+            HTMLOrSVGOrMathMLElement_tab_index(h.doc, other) >= 0 && can_focus(h.doc, other) && input_bounds(mut h, other).is_some() { return true }
+    }
     false
 }
 
@@ -190,6 +218,7 @@ priv fn quiet_radio(d: dom.Document, n: base.NodeId) -> bool {
 priv fn input_tab(mut rt: js.Runtime, from: base.NodeId, reverse: bool) {
     let list = tab_stops(mut rt.host, from, reverse)
     if reverse { list.reverse() }
+    let modal = active_modal(rt.host.doc)
     let next: u64 = 0
     for i in 0..list.len() { if list[i] == from { next = i + 1; break } }
     if next < list.len() {
@@ -202,8 +231,13 @@ priv fn input_tab(mut rt: js.Runtime, from: base.NodeId, reverse: bool) {
         }
         return
     }
-    if rt.host.view.parent != NO_SLOT { rt.host.events.input.leap = .Out; return }
-    input_focus(mut rt, base.NO_NODE)
+    // A modal confines sequential focus to this document, even in a frame.
+    // Its boundary has the normal body turn before traversal re-enters it.
+    if modal.is_none() && rt.host.view.parent != NO_SLOT {
+        rt.host.events.input.leap = .Out
+    } else {
+        input_focus(mut rt, base.NO_NODE)
+    }
 }
 
 priv fn key_default(mut rt: js.Runtime, n: base.NodeId, k: KeyStroke) {
