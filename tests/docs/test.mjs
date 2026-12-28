@@ -105,7 +105,7 @@ const checks = {
     out=>assert.deepEqual(out.trim().split('\n').map(s=>JSON.parse(s).content),['North','South'])],
   'about/troubleshooting': [out=>assert.equal(JSON.parse(out.slice(out.indexOf('{'))).content,'Local check')],
   install: [/prerequisites/, /system font files: [1-9]/],
-  cli: ['Final', 'Draft', '# Field notes\n\nTake **care**.\n', png('notes.png',640,360), '2'],
+  cli: ['Final', 'Draft', '# Field notes\n\nTake **care**.\n', png('notes.png',640,360), '2', json({drinks:['Tea','Coffee']})],
   playwright: ['cdp-server', 'Saved\n'],
   migrate: ['cdp-server','1\n1\n'],
   puppeteer: ['cdp-server', '["Tea","Coffee"]\n'],

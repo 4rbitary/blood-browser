@@ -40,7 +40,24 @@ def cli(*cmd, expect=0, stdin=None):
     return p.stdout
 
 
+def check_option_limit():
+    # Keep a reader on the same Linux pipe to count bytes left after
+    # the one-byte overflow probe, through both CLI input paths.
+    for source in ("@-", "@/dev/stdin"):
+        with subprocess.Popen([binary, "eval", "--html", "x", "--script", source],
+                              stdin=subprocess.PIPE, stderr=subprocess.PIPE, env=env) as proc:
+            with open(f"/proc/self/fd/{proc.stdin.fileno()}", "rb") as remaining:
+                try:
+                    _, err = proc.communicate(b"x" * (1 << 20) + b"!tail", timeout=8)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    raise
+                assert proc.returncode == 2 and b"is over 1 MiB" in err, (source, err)
+                assert remaining.read() == b"tail", source
+
+
 def check_cli(tmp):
+    check_option_limit()
     assert cli("version") == cli("--version")
     assert b"memory" in cli("doctor")
     assert b"--viewport" in cli("help") == cli("--help")
@@ -102,6 +119,16 @@ def check_cli(tmp):
     assert json.loads(cli("extract", "a", "--spec", "{}"))["spec"] == "{}"
     assert json.loads(cli("eval", "a", "--script", "42"))["source"] == "42"
     assert json.loads(cli("eval", "a", "42"))["source"] == "42"
+    script = b"\xef\xbb\xbf6 *\r\n7\r\n"
+    (tmp/"six.js").write_bytes(script)
+    for cmd, stdin in [(("--script", f"@{tmp/'six.js'}"), None), ((f"@{tmp/'six.js'}",), None),
+                       (("--script", "@-"), script), (("@-",), script)]:
+        assert json.loads(cli("eval", "a", *cmd, stdin=stdin))["source"] == "6 *\r\n7\r\n"
+    assert json.loads(cli("extract", "a", "--spec", "@-", stdin=b"{}"))["spec"] == "{}"
+    assert len(json.loads(cli("metadata", "a", "--actions", "@-", stdin=b'[{"click":"p"}]'))["actions"]) == 1
+    cli("eval", "a", "--script", "@-", "--actions", "@-", stdin=b"[]", expect=2)
+    cli("extract", "a", "--spec", "@-", stdin=b"\n", expect=2)
+    cli("extract", "a", "--spec", f"@{tmp/'missing'}", expect=3)
     for cmd in ("text", "markdown", "links", "screenshot", "pdf"):
         assert cli(cmd, "--html", "hello")
     start = time.monotonic()
