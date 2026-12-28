@@ -203,6 +203,72 @@ t('pdf outline is opt-in per print', async ({ page, context, eq }) => {
     eq(/\/Outlines\s+\d+\s+0\s+R/.test(pdf), !!options.generateDocumentOutline);
   }
 });
+t('pdf text structure is opt-in per print', async ({ page, context, eq }) => {
+  await page.setContent('<h1>Introduction</h1><p>A <strong>small</strong> example.</p>');
+  const session = await context.newCDPSession(page);
+  for (const generateTaggedPDF of [true, false]) {
+    const { data } = await session.send('Page.printToPDF', { generateTaggedPDF });
+    const pdf = Buffer.from(data, 'base64').toString('latin1');
+    eq(/\/StructTreeRoot\s+\d+\s+0\s+R/.test(pdf), generateTaggedPDF);
+    eq(/\/StructParents\s+0\b/.test(pdf), generateTaggedPDF);
+    eq(/\/ParentTree\s+\d+\s+0\s+R/.test(pdf), generateTaggedPDF);
+    eq((pdf.match(/\/S\s*\/P\b/g) || []).length, generateTaggedPDF ? 1 : 0);
+    eq((pdf.match(/\/S\s*\/H1\b/g) || []).length, generateTaggedPDF ? 1 : 0);
+  }
+});
+t('pdf text structure follows the selected pages', async ({ page, context, eq }) => {
+  await page.setContent('<h1>First</h1><h2 style="break-before:page">Second</h2>');
+  const session = await context.newCDPSession(page);
+  const { data } = await session.send('Page.printToPDF', { generateTaggedPDF: true, pageRanges: '2' });
+  const pdf = Buffer.from(data, 'base64').toString('latin1');
+  eq(/\/S\s*\/H1\b/.test(pdf), false);
+  eq(/\/S\s*\/H2\b/.test(pdf), true);
+  eq(/\/StructParents\s+0\b/.test(pdf), true);
+});
+t('pdf text structure groups table rows and cells', async ({ page, context, eq }) => {
+  await page.setContent('<h1>Invoice</h1><table><tr><th>Item<th>Cost<tr><td>Usage<td><b>30</b>.10</table>');
+  const session = await context.newCDPSession(page);
+  const { data } = await session.send('Page.printToPDF', { generateTaggedPDF: true });
+  const pdf = Buffer.from(data, 'base64').toString('latin1');
+  eq((pdf.match(/\/S\s*\/Table\b/g) || []).length, 1);
+  eq((pdf.match(/\/S\s*\/TR\b/g) || []).length, 2);
+  eq((pdf.match(/\/S\s*\/TH\b/g) || []).length, 2);
+  eq((pdf.match(/\/S\s*\/TD\b/g) || []).length, 2);
+});
+t('pdf text structure keeps the empty first cell under its header', async ({ page, context, eq }) => {
+  await page.setContent('<table><tr><th>Item<th>Cost<tr><td></td><td>$30</td></tr></table>');
+  const session = await context.newCDPSession(page);
+  const { data } = await session.send('Page.printToPDF', { generateTaggedPDF: true });
+  const pdf = Buffer.from(data, 'base64').toString('latin1');
+  eq((pdf.match(/\/S\s*\/TD\b/g) || []).length, 2);
+  eq((pdf.match(/\/Type\s*\/MCR\b/g) || []).length, 3);
+});
+t('pdf text structure uses resolved row and column spans', async ({ page, context, eq }) => {
+  await page.setContent('<table><thead><tr><th colspan="2">Amounts</thead><tbody><tr><td rowspan="0">Cost<td>1<tr><td>2</tbody></table>');
+  const session = await context.newCDPSession(page);
+  const { data } = await session.send('Page.printToPDF', { generateTaggedPDF: true });
+  const pdf = Buffer.from(data, 'base64').toString('latin1');
+  eq((pdf.match(/\/ColSpan\s+2\b/g) || []).length, 1);
+  eq((pdf.match(/\/RowSpan\s+2\b/g) || []).length, 1);
+});
+t('pdf text structure keeps an ellipsized heading', async ({ page, context, eq }) => {
+  await page.setContent('<h1 style="width:100px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Visible title with a long hidden tail</h1>');
+  const session = await context.newCDPSession(page);
+  const { data } = await session.send('Page.printToPDF', { generateTaggedPDF: true });
+  const pdf = Buffer.from(data, 'base64').toString('latin1');
+  eq((pdf.match(/\/S\s*\/H1\b/g) || []).length, 1);
+});
+t('pdf text structure counts only emitted rows in a row span', async ({ page, context, eq }) => {
+  const session = await context.newCDPSession(page);
+  for (const span of [2, 3]) {
+    await page.setContent(`<table><tr><th rowspan="${span}">Group</th><td>A</td></tr>
+      <tr><td style="height:24px"></td></tr><tr><td>B</td><td>C</td></tr></table>`);
+    const { data } = await session.send('Page.printToPDF', { generateTaggedPDF: true });
+    const pdf = Buffer.from(data, 'base64').toString('latin1');
+    eq((pdf.match(/\/S\s*\/TR\b/g) || []).length, 2);
+    eq((pdf.match(/\/RowSpan\s+\d+/g) || []), span === 2 ? [] : ['/RowSpan 2']);
+  }
+});
 
 // Network
 t('request and response events', async ({ page, base, ok }) => { const q = [], r = []; page.on('request', x => q.push(x.resourceType())); page.on('response', x => r.push(x.status())); await page.goto(base + '/assets'); for (const k of ['document', 'stylesheet', 'script', 'image']) ok(q.includes(k), q.join()); ok(r.every(s => s === 200), r.join()); });
