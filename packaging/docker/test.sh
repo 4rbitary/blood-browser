@@ -31,7 +31,7 @@ check '-V matches version without server output' version_flag -V
 help_flag() {
     out=$(run "$1" 2>&1) || return 1
     printf '%s\n' "$out" | grep -q '^blood-browser COMMAND' &&
-        ! printf '%s\n' "$out" | grep -q 'BLOOD_BROWSER_TOKEN'
+        ! printf '%s\n' "$out" | grep -Eq 'BLOOD_BROWSER_TOKEN|^Generated token file:'
 }
 check '--help prints top-level help without server output' help_flag --help
 check '-h prints top-level help without server output' help_flag -h
